@@ -100,7 +100,7 @@ jobs:
 
       - name: Fix missing math declaration
         working-directory: MenuVSL
-        run: sed -i '1i #include <cmath>' Window.cpp
+        run: python3 -c 'from pathlib import Path; p=Path("Window.cpp"); p.write_text("#include <cmath>\\n" + p.read_text())'
 
       - name: Build
         working-directory: MenuVSL
