@@ -94,6 +94,10 @@ jobs:
           open('main.cpp', 'w', encoding='utf-8', errors='surrogateescape').write(s)
           EOF
 
+      - name: Install SDK headers
+        working-directory: MenuVSL
+        run: cp -R ../include ./include
+
       - name: Build
         working-directory: MenuVSL
         run: ${{ steps.ndk.outputs.ndk-path }}/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk APP_ABI=armeabi-v7a
