@@ -1,0 +1,105 @@
+name: Build MenuVSL test
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Danilo1301/GTASA_libMenuVSL
+          ref: 5d0eb474d5f24d7a019a6f4d3acbf1ff1ae12362
+
+      - uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r25c
+
+      - name: Add diagnostic code
+        working-directory: MenuVSL
+        run: |
+          python3 - <<'EOF'
+          import re
+          s = open('main.cpp', encoding='utf-8', errors='surrogateescape').read()
+
+          hooks = r'''#include <cstdio>
+          #include <cstring>
+
+          static void (*SetState)(int, void*);
+          static uintptr_t g_base = 0;
+          static unsigned g_end = 0, g_hud = 0;
+          static bool g_endSeen = false;
+          static bool g_reset = false;
+
+          static void State(int s, int v) { SetState(s, (void*)(intptr_t)v); }
+
+          static void DrawMenu()
+          {
+              if(g_reset && SetState)
+              {
+                  State(rwRENDERSTATETEXTURERASTER, 0);
+                  State(rwRENDERSTATEZTESTENABLE, 0);
+                  State(rwRENDERSTATEZWRITEENABLE, 0);
+                  State(rwRENDERSTATEVERTEXALPHAENABLE, 1);
+                  State(rwRENDERSTATESRCBLEND, rwBLENDSRCALPHA);
+                  State(rwRENDERSTATEDESTBLEND, rwBLENDINVSRCALPHA);
+                  State(rwRENDERSTATECULLMODE, rwCULLMODECULLNONE);
+              }
+              MenuVSL::Instance->Draw();
+          }
+
+          DECL_HOOK(void, PreRenderEnd, void* self)
+          {
+              PreRenderEnd(self);
+              g_end++;
+              g_endSeen = true;
+              DrawMenu();
+          }
+
+          DECL_HOOK(void, Render2dStuff)
+          {
+              Render2dStuff();
+              g_hud++;
+
+              // use this point only if the normal one did not run last frame
+              if(!g_endSeen) DrawMenu();
+              g_endSeen = false;
+
+              // switch the render reset on/off every 300 frames and log
+              if(g_hud % 300 == 0)
+              {
+                  unsigned char* p = (unsigned char*)(g_base + 0x3F6C7C);
+                  char line[160];
+                  snprintf(line, sizeof(line), "DIAG hud=%u end=%u reset=%d windows=%d call=%02x%02x%02x%02x",
+                      g_hud, g_end, (int)g_reset, (int)menuVSL->GetWindows().size(), p[0], p[1], p[2], p[3]);
+                  Log::Level(LOG_LEVEL::LOG_BOTH) << line << std::endl;
+                  g_reset = !g_reset;
+              }
+          }
+
+          '''
+
+          s, n = re.subn(r'DECL_HOOK\(void, PreRenderEnd, void\* self\).*?(?=DECL_HOOK\(void\*, UpdateGameLogic)',
+                         lambda m: hooks, s, flags=re.S)
+          assert n == 1, 'draw hook not found'
+
+          old = 'HOOKPLT(PreRenderEnd, gameAddr + 0x674188);'
+          assert s.count(old) == 1, 'hook line not found'
+          s = s.replace(old, '''g_base = gameAddr;
+              SET_TO(SetState, aml->GetSym(hGTASA, "_Z16RwRenderStateSet13RwRenderStatePv"));
+              HOOKPLT(PreRenderEnd, gameAddr + 0x674188);
+              HOOKPLT(Render2dStuff, gameAddr + 0x67589c);''')
+
+          open('main.cpp', 'w', encoding='utf-8', errors='surrogateescape').write(s)
+          EOF
+
+      - name: Build
+        working-directory: MenuVSL
+        run: ${{ steps.ndk.outputs.ndk-path }}/ndk-build NDK_PROJECT_PATH=. APP_BUILD_SCRIPT=Android.mk NDK_APPLICATION_MK=Application.mk APP_ABI=armeabi-v7a
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libMenuVSL-test
+          path: MenuVSL/libs/armeabi-v7a/libMenuVSL.so
+          if-no-files-found: error
